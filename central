@@ -1,0 +1,2 @@
+git remote add origin https://github.com/SUA-ORGANIZACAO/central-chamados-ti.git
+git push -u origin main
