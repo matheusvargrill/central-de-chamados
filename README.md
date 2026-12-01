@@ -110,6 +110,12 @@ Nos comentários funciona do mesmo jeito: o solicitante e a TI podem anexar até
 
 Base criada antes desta versão: rode [`supabase/004_imagens.sql`](supabase/004_imagens.sql) e depois [`supabase/005_imagens_comentarios.sql`](supabase/005_imagens_comentarios.sql), uma vez cada.
 
+### 9. Relatório em Excel
+
+Na página **Painel**, o quadro **Relatório em Excel** baixa uma planilha completa, filtrada pelo período em que os chamados foram abertos (todo o histórico, este mês, mês passado, últimos 30 ou 90 dias, este ano). Abas: Resumo, Chamados (um por linha, com tempos até a 1ª resposta e até a resolução), Departamentos, Categorias, Responsáveis, Semanas, Comentários e Histórico. Os totais são fórmulas sobre a aba Chamados.
+
+O gestor tem o mesmo quadro na aba **Acompanhamento**: a planilha dele traz só os chamados dos departamentos que ele acompanha.
+
 ---
 
 ## Rodar localmente

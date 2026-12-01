@@ -1,4 +1,5 @@
 import { DAY, ms, dur, who, isOpen } from '../lib.js'
+import ExportBox from './ExportBox.jsx'
 
 function count(list, f) {
   const m = {}
@@ -17,7 +18,7 @@ function Bars({ pairs }) {
   ))
 }
 
-export default function Dashboard({ tickets: all }) {
+export default function Dashboard({ tickets: all, me }) {
   const now = Date.now()
   const open = all.filter(isOpen)
   const res30 = all.filter((t) => t.resolved_at && now - ms(t.resolved_at) < 30 * DAY)
@@ -49,6 +50,7 @@ export default function Dashboard({ tickets: all }) {
   return (
     <section>
       <h2 className="sec">Painel da TI</h2>
+      <ExportBox me={me} />
       <div className="kpis">
         {kpis.map(([v, l, hot]) => <div key={l} className={'kpi' + (hot ? ' hot' : '')}><div className="v">{v}</div><div className="k">{l}</div></div>)}
       </div>

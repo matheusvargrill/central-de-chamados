@@ -5,6 +5,7 @@ import NewTicket from './pages/NewTicket.jsx'
 import TicketList from './pages/TicketList.jsx'
 import TicketDrawer from './pages/TicketDrawer.jsx'
 import Dashboard from './pages/Dashboard.jsx'
+import ExportBox from './pages/ExportBox.jsx'
 import Team from './pages/Team.jsx'
 
 const VIEWS = ['novo', 'meus', 'acompanhamento', 'fila', 'painel', 'equipe']
@@ -161,11 +162,12 @@ export default function App() {
         {view === 'fila' && admin && (
           <TicketList title="Fila de atendimento" tickets={all} loading={!tickets} onOpen={open} mode="queue" me={profile.id} departments={departments} />
         )}
+        {view === 'acompanhamento' && gestor && <ExportBox me={profile} scope={scopeDepts} />}
         {view === 'acompanhamento' && gestor && (
           <TicketList title="Acompanhamento" tickets={scoped} loading={!tickets} onOpen={open} mode="watch" me={profile.id}
             departments={departments.filter((d) => !scopeDepts.length || scopeDepts.includes(d.name))} scope={scopeDepts} />
         )}
-        {view === 'painel' && admin && <Dashboard tickets={all} />}
+        {view === 'painel' && admin && <Dashboard tickets={all} me={profile} />}
         {view === 'equipe' && admin && <Team me={profile} departments={departments} reloadDepartments={loadDepartments} />}
       </main>
       {openId && (
