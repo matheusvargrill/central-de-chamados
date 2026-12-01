@@ -136,6 +136,9 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
                 ))}
               </div>
             </div>
+            {!admin && t.requester_id !== profile.id ? (
+              <p className="hint">Visualização de gestor: somente leitura. Comentários e alterações ficam com a TI e com o solicitante.</p>
+            ) : (
             <form onSubmit={send} style={{ display: 'grid', gap: 10 }}>
               <label>Adicionar comentário
                 <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} style={{ minHeight: 90 }}
@@ -143,6 +146,7 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
               </label>
               <div className="btns"><button className="btn" disabled={busy || !text.trim()}>{busy ? 'Enviando…' : 'Enviar comentário'}</button></div>
             </form>
+            )}
           </div>
         )}
       </aside>
