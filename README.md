@@ -92,6 +92,24 @@ git push -u origin main
 3. Recarregue a página. As abas **Fila**, **Painel** e **Equipe e departamentos** vão aparecer.
    Os próximos técnicos podem ser promovidos pela aba **Equipe** (cada pessoa precisa ter entrado ao menos uma vez).
 
+### 7. Gestores (somente leitura)
+
+Na aba **Equipe e departamentos**, mude o papel da pessoa para **Gestor** e marque, no quadro *Gestores e departamentos acompanhados*, quais departamentos ela acompanha. Sem nenhum marcado, o gestor acompanha **todos**.
+
+O gestor ganha a aba **Acompanhamento**, com os chamados dos seus departamentos, status, responsável e histórico. Ele não muda status, não atribui e não comenta em chamados de outras pessoas. Essas regras ficam no banco (RLS), não só na tela. Ele continua podendo abrir e acompanhar os próprios chamados normalmente.
+
+Base criada antes desta versão: rode [`supabase/003_gestores.sql`](supabase/003_gestores.sql) uma vez.
+
+### 8. Imagens nos chamados
+
+Ao abrir um chamado ou comentar, é possível anexar até 6 imagens (PNG, JPG, GIF ou WEBP, até 5 MB cada): pelo botão **Adicionar imagens**, arrastando os arquivos ou colando um print (Ctrl+V) no campo de descrição. As imagens aparecem no chamado e abrem em tamanho real com um clique.
+
+Elas ficam no Supabase Storage, num bucket **privado** (`anexos`). Quem vê o chamado vê as imagens (solicitante, TI e gestor do departamento) e mais ninguém. Gestores não enviam imagens.
+
+Nos comentários funciona do mesmo jeito: o solicitante e a TI podem anexar até 6 imagens por comentário, inclusive sem escrever texto. O email de aviso informa quantas imagens foram anexadas.
+
+Base criada antes desta versão: rode [`supabase/004_imagens.sql`](supabase/004_imagens.sql) e depois [`supabase/005_imagens_comentarios.sql`](supabase/005_imagens_comentarios.sql), uma vez cada.
+
 ---
 
 ## Rodar localmente
