@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { supabase, DOMAINS_TEXT, emailAllowed, TICKET_SELECT, isOpen, isUnread } from './lib.js'
+import { supabase, DOMAINS_TEXT, emailAllowed, TICKET_SELECT, ROLES, isOpen, isUnread, managerScope, inManagerScope } from './lib.js'
 import Login from './pages/Login.jsx'
 import NewTicket from './pages/NewTicket.jsx'
 import TicketList from './pages/TicketList.jsx'
@@ -7,7 +7,7 @@ import TicketDrawer from './pages/TicketDrawer.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Team from './pages/Team.jsx'
 
-const VIEWS = ['novo', 'meus', 'fila', 'painel', 'equipe']
+const VIEWS = ['novo', 'meus', 'acompanhamento', 'fila', 'painel', 'equipe']
 
 function readHash() {
   const h = location.hash.replace(/^#\/?/, '')
@@ -29,6 +29,7 @@ export default function App() {
   const timer = useRef(null)
 
   const admin = profile?.role === 'admin'
+  const gestor = profile?.role === 'gestor'
 
   // ---------- autenticação ----------
   useEffect(() => {
@@ -90,13 +91,13 @@ export default function App() {
     const apply = () => {
       const { view: v, open } = readHash()
       if (open) { setOpenId(open); setView((cur) => cur) }
-      else if (v && (admin || ['novo', 'meus'].includes(v))) setView(v)
-      else if (!v) setView(admin ? 'fila' : 'novo')
+      else if (v && (admin ? v !== 'acompanhamento' : gestor ? ['novo', 'meus', 'acompanhamento'].includes(v) : ['novo', 'meus'].includes(v))) setView(v)
+      else setView(admin ? 'fila' : gestor ? 'acompanhamento' : 'novo')
     }
     apply()
     window.addEventListener('hashchange', apply)
     return () => window.removeEventListener('hashchange', apply)
-  }, [profile, admin])
+  }, [profile, admin, gestor])
 
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(''), 4500); return () => clearTimeout(t) } }, [toast])
 
@@ -110,13 +111,20 @@ export default function App() {
   const all = tickets || []
   const mine = all.filter((t) => t.requester_id === profile.id)
   const openAll = all.filter(isOpen)
-  const readout = admin ? openAll.length : mine.filter(isOpen).length
+  const scoped = gestor ? all.filter((t) => inManagerScope(profile, t)) : []
+  const scopeDepts = managerScope(profile)
+  const readout = admin ? openAll.length : gestor ? scoped.filter(isOpen).length : mine.filter(isOpen).length
+  const readoutLabel = admin ? 'chamados abertos na fila'
+    : gestor ? (scopeDepts.length ? 'em aberto nos seus departamentos' : 'chamados em aberto na empresa')
+    : readout === 1 ? 'chamado seu em aberto' : 'chamados seus em aberto'
   const unreadMine = mine.filter(isUnread).length
   const unreadQueue = admin ? all.filter((t) => t.requester_id !== profile.id && isUnread(t)).length : 0
+  const unreadScope = gestor ? scoped.filter((t) => t.requester_id !== profile.id && isUnread(t)).length : 0
 
   const tabs = [
     ['novo', 'Novo chamado'],
     ['meus', 'Meus chamados', unreadMine],
+    ...(gestor ? [['acompanhamento', 'Acompanhamento', unreadScope]] : []),
     ...(admin ? [['fila', 'Fila de atendimento', unreadQueue], ['painel', 'Painel'], ['equipe', 'Equipe e departamentos']] : [])
   ]
 
@@ -128,13 +136,13 @@ export default function App() {
             <div className="brand"><b>■</b> TI · Grupo Varanda</div>
             <h1>Central de chamados</h1>
             <div className="me">
-              <span>{profile.full_name || profile.email}{admin ? ' · Administrador de TI' : ''}</span>
+              <span>{profile.full_name || profile.email}{profile.role !== 'user' ? ' · ' + ROLES[profile.role] : ''}</span>
               <button className="out" onClick={() => supabase.auth.signOut()}>Sair</button>
             </div>
           </div>
           <div className="readout">
             <div className={'n' + (admin && openAll.some((t) => t.priority === 'urgente') ? ' hot' : '')}>{tickets ? readout : '–'}</div>
-            <div className="l">{admin ? 'chamados abertos na fila' : readout === 1 ? 'chamado seu em aberto' : 'chamados seus em aberto'}</div>
+            <div className="l">{readoutLabel}</div>
           </div>
         </div>
         <nav className="tabs">
@@ -152,6 +160,10 @@ export default function App() {
         {view === 'meus' && <TicketList title="Meus chamados" tickets={mine} loading={!tickets} onOpen={open} mode="mine" />}
         {view === 'fila' && admin && (
           <TicketList title="Fila de atendimento" tickets={all} loading={!tickets} onOpen={open} mode="queue" me={profile.id} departments={departments} />
+        )}
+        {view === 'acompanhamento' && gestor && (
+          <TicketList title="Acompanhamento" tickets={scoped} loading={!tickets} onOpen={open} mode="watch" me={profile.id}
+            departments={departments.filter((d) => !scopeDepts.length || scopeDepts.includes(d.name))} scope={scopeDepts} />
         )}
         {view === 'painel' && admin && <Dashboard tickets={all} />}
         {view === 'equipe' && admin && <Team me={profile} departments={departments} reloadDepartments={loadDepartments} />}
