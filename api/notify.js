@@ -95,7 +95,9 @@ export default async function handler(req, res) {
       subject = `[${t.code}] Seu chamado foi atualizado — ${ST[t.status]}`
       html = template({ heading: 'Seu chamado foi atualizado', intro: `Olá, ${t.requester.full_name || ''}. A equipe de TI atualizou seu chamado.`, t, link })
     } else {
-      const { data: c } = await sb.from('ticket_comments').select('body').eq('ticket_id', t.id).eq('author_id', me.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
+      const { data: c } = await sb.from('ticket_comments').select('body, images').eq('ticket_id', t.id).eq('author_id', me.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
+      const n = c?.images?.length || 0
+      if (c && n) c.body += `\n\n📎 ${n === 1 ? '1 imagem anexada' : n + ' imagens anexadas'}: veja no sistema.`
       if (isAdmin && t.requester_id !== me.id) {
         to = [t.requester.email]
         subject = `[${t.code}] Nova resposta da TI`

@@ -39,13 +39,28 @@ create table if not exists public.profiles (
   email       text not null unique,
   full_name   text,
   department  text,
-  role        text not null default 'user' check (role in ('user', 'admin')),
+  role        text not null default 'user' check (role in ('user', 'gestor', 'admin')),
+  manager_departments text[] not null default '{}',  -- gestor: departamentos acompanhados (vazio = todos)
   created_at  timestamptz not null default now()
 );
+-- bases criadas antes do papel "gestor"
+alter table public.profiles add column if not exists manager_departments text[] not null default '{}';
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('user', 'gestor', 'admin'));
 
 create or replace function public.is_admin()
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+
+-- Gestor: acompanha (somente leitura) os chamados dos seus departamentos
+create or replace function public.is_manager_of(p_department text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'gestor'
+      and (cardinality(manager_departments) = 0 or p_department = any (manager_departments))
+  );
 $$;
 
 create or replace function public.is_company()
@@ -80,8 +95,9 @@ create or replace function public.protect_profile()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is not null and not public.is_admin() then
-    new.role  := old.role;
-    new.email := old.email;
+    new.role                := old.role;
+    new.email               := old.email;
+    new.manager_departments := old.manager_departments;
   end if;
   return new;
 end $$;
@@ -216,10 +232,10 @@ drop policy if exists prof_update on public.profiles;
 create policy prof_update on public.profiles for update to authenticated
   using (id = auth.uid() or public.is_admin()) with check (id = auth.uid() or public.is_admin());
 
--- Chamados: colaborador vê só os seus; admin vê todos
+-- Chamados: colaborador vê só os seus; gestor vê os dos seus departamentos; admin vê todos
 drop policy if exists tk_select on public.tickets;
 create policy tk_select on public.tickets for select to authenticated
-  using (public.is_company() and (requester_id = auth.uid() or public.is_admin()));
+  using (public.is_company() and (requester_id = auth.uid() or public.is_admin() or public.is_manager_of(department)));
 drop policy if exists tk_insert on public.tickets;
 create policy tk_insert on public.tickets for insert to authenticated
   with check (public.is_company() and requester_id = auth.uid() and status = 'aberto' and assignee_id is null);
@@ -229,17 +245,68 @@ create policy tk_update on public.tickets for update to authenticated
 drop policy if exists tk_delete on public.tickets;
 create policy tk_delete on public.tickets for delete to authenticated using (public.is_admin());
 
--- Comentários e histórico: visíveis a quem vê o chamado
+-- Comentários e histórico: visíveis a quem vê o chamado; só solicitante e TI comentam
 drop policy if exists cm_select on public.ticket_comments;
 create policy cm_select on public.ticket_comments for select to authenticated
   using (exists (select 1 from public.tickets t where t.id = ticket_id));
 drop policy if exists cm_insert on public.ticket_comments;
 create policy cm_insert on public.ticket_comments for insert to authenticated
-  with check (author_id = auth.uid() and exists (select 1 from public.tickets t where t.id = ticket_id));
+  with check (author_id = auth.uid() and exists (
+    select 1 from public.tickets t where t.id = ticket_id and (t.requester_id = auth.uid() or public.is_admin())));
 
 drop policy if exists ev_select on public.ticket_events;
 create policy ev_select on public.ticket_events for select to authenticated
   using (exists (select 1 from public.tickets t where t.id = ticket_id));
+
+-- ---------- Acesso da API (as regras de RLS acima continuam valendo) ----------
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+
+-- ---------- Imagens dos chamados (Supabase Storage) ----------
+-- Bucket privado: até 5 MB por imagem, só PNG, JPG, GIF e WEBP
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('anexos', 'anexos', false, 5242880, array['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+on conflict (id) do update
+  set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- As imagens ficam em anexos/<id do chamado>/<arquivo>.
+-- Quem vê o chamado vê as imagens (solicitante, TI e gestor do departamento),
+-- porque a consulta abaixo passa pelas mesmas regras (RLS) da tabela tickets.
+drop policy if exists anexos_select on storage.objects;
+create policy anexos_select on storage.objects for select to authenticated
+  using (bucket_id = 'anexos' and exists (
+    select 1 from public.tickets t where t.id::text = (storage.foldername(name))[1]));
+
+-- Só o solicitante e a TI enviam imagens (gestor apenas vê)
+drop policy if exists anexos_insert on storage.objects;
+create policy anexos_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'anexos' and exists (
+    select 1 from public.tickets t where t.id::text = (storage.foldername(name))[1]
+      and (t.requester_id = auth.uid() or public.is_admin())));
+
+-- Só a TI apaga imagens
+drop policy if exists anexos_delete on storage.objects;
+create policy anexos_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'anexos' and public.is_admin());
+
+-- Imagens nos comentários: caminhos das imagens do comentário no bucket "anexos" (<chamado>/c/<arquivo>)
+alter table public.ticket_comments add column if not exists images text[] not null default '{}';
+
+-- Só aceita imagens da pasta do próprio chamado, no máximo 6 por comentário
+create or replace function public.comment_images_ok(p_images text[], p_ticket bigint)
+returns boolean language sql immutable as $$
+  select cardinality(p_images) <= 6
+     and coalesce(bool_and(p ~ ('^' || p_ticket::text || '/c/[A-Za-z0-9._-]+$')), true)
+  from unnest(p_images) as p
+$$;
+
+alter table public.ticket_comments drop constraint if exists ticket_comments_images_check;
+alter table public.ticket_comments add constraint ticket_comments_images_check
+  check (public.comment_images_ok(images, ticket_id));
+
+grant execute on function public.comment_images_ok(text[], bigint) to authenticated;
 
 -- ---------- Tempo real ----------
 do $$
