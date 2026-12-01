@@ -19,15 +19,18 @@ function Row({ t, showReq, onOpen }) {
   )
 }
 
-export default function TicketList({ title, tickets, loading, onOpen, mode, me, departments = [] }) {
-  const queue = mode === 'queue'
-  const [f, setF] = useState(queue ? 'ativos' : 'ativos')
+export default function TicketList({ title, tickets, loading, onOpen, mode, me, departments = [], scope = [] }) {
+  const watch = mode === 'watch'          // gestor: somente leitura
+  const queue = mode === 'queue' || watch // fila completa (busca, filtros, ordenação)
+  const [f, setF] = useState('ativos')
   const [q, setQ] = useState('')
   const [dept, setDept] = useState('')
   const [cat, setCat] = useState('')
   const openN = tickets.filter(isOpen).length
 
-  const chips = queue
+  const chips = watch
+    ? [['ativos', `Em aberto (${openN})`], ['sem', 'Sem responsável'], ['aguardando', 'Aguardando solicitante'], ['urgentes', 'Alta / urgente'], ['resolvidos', 'Resolvidos'], ['todos', 'Todos']]
+    : queue
     ? [['ativos', `Em aberto (${openN})`], ['meus', 'Comigo'], ['sem', 'Sem responsável'], ['urgentes', 'Alta / urgente'], ['resolvidos', 'Resolvidos'], ['todos', 'Todos']]
     : [['ativos', 'Em aberto'], ['resolvidos', 'Resolvidos'], ['todos', 'Todos']]
 
@@ -38,6 +41,7 @@ export default function TicketList({ title, tickets, loading, onOpen, mode, me, 
     if (f === 'ativos' && !isOpen(t)) return false
     if (f === 'resolvidos' && isOpen(t)) return false
     if (f === 'meus' && (t.assignee_id !== me || !isOpen(t))) return false
+    if (f === 'aguardando' && t.status !== 'aguardando') return false
     if (f === 'sem' && (t.assignee_id || !isOpen(t))) return false
     if (f === 'urgentes' && (!isOpen(t) || !['alta', 'urgente'].includes(t.priority))) return false
     if (s && ![t.code, t.title, t.description, who(t.requester), t.requester?.email, t.department, t.location, t.category].join(' ').toLowerCase().includes(s)) return false
@@ -52,11 +56,16 @@ export default function TicketList({ title, tickets, loading, onOpen, mode, me, 
   return (
     <section>
       <h2 className="sec">{title}</h2>
+      {watch && (
+        <p className="hint" style={{ marginTop: 0 }}>
+          Somente visualização. Você acompanha {scope.length ? <>os chamados de <b>{scope.join(', ')}</b></> : <>os chamados de <b>todos os departamentos</b></>}. Para alterar um chamado, fale com a TI.
+        </p>
+      )}
       {queue && (
         <div className="bar">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por código, assunto, solicitante…" />
           <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="Departamento">
-            <option value="">Todos os departamentos</option>
+            <option value="">{watch && scope.length ? 'Todos os meus departamentos' : 'Todos os departamentos'}</option>
             {departments.map((d) => <option key={d.id}>{d.name}</option>)}
           </select>
           <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria">
