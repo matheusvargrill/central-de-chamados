@@ -1,0 +1,302 @@
+From 3b29a74b1b56c2f4ab31db8dc47aa19f8ab42f3f Mon Sep 17 00:00:00 2001
+From: dev <dev@local>
+Date: Tue, 1 Dec 2026 01:40:39 +0000
+Subject: [PATCH] =?UTF-8?q?Imagens=20nos=20coment=C3=A1rios?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ README.md                            |  6 ++--
+ api/notify.js                        |  4 ++-
+ src/lib.js                           | 25 +++++++++++-----
+ src/pages/ImagePicker.jsx            |  4 +--
+ src/pages/NewTicket.jsx              |  2 +-
+ src/pages/TicketDrawer.jsx           | 45 +++++++++++++++++++++++-----
+ supabase/005_imagens_comentarios.sql | 21 +++++++++++++
+ supabase/schema.sql                  | 17 +++++++++++
+ 8 files changed, 103 insertions(+), 21 deletions(-)
+ create mode 100644 supabase/005_imagens_comentarios.sql
+
+diff --git a/README.md b/README.md
+index 2bdaff1..02a602b 100644
+--- a/README.md
++++ b/README.md
+@@ -102,11 +102,13 @@ Base criada antes desta versão: rode [`supabase/003_gestores.sql`](supabase/003
+ 
+ ### 8. Imagens nos chamados
+ 
+-Ao abrir um chamado, o colaborador pode anexar até 6 imagens (PNG, JPG, GIF ou WEBP, até 5 MB cada): pelo botão **Adicionar imagens**, arrastando os arquivos ou colando um print (Ctrl+V) no campo de descrição. As imagens aparecem no chamado e abrem em tamanho real com um clique.
++Ao abrir um chamado ou comentar, é possível anexar até 6 imagens (PNG, JPG, GIF ou WEBP, até 5 MB cada): pelo botão **Adicionar imagens**, arrastando os arquivos ou colando um print (Ctrl+V) no campo de descrição. As imagens aparecem no chamado e abrem em tamanho real com um clique.
+ 
+ Elas ficam no Supabase Storage, num bucket **privado** (`anexos`). Quem vê o chamado vê as imagens (solicitante, TI e gestor do departamento) e mais ninguém. Gestores não enviam imagens.
+ 
+-Base criada antes desta versão: rode [`supabase/004_imagens.sql`](supabase/004_imagens.sql) uma vez.
++Nos comentários funciona do mesmo jeito: o solicitante e a TI podem anexar até 6 imagens por comentário, inclusive sem escrever texto. O email de aviso informa quantas imagens foram anexadas.
++
++Base criada antes desta versão: rode [`supabase/004_imagens.sql`](supabase/004_imagens.sql) e depois [`supabase/005_imagens_comentarios.sql`](supabase/005_imagens_comentarios.sql), uma vez cada.
+ 
+ ---
+ 
+diff --git a/api/notify.js b/api/notify.js
+index 1d26ac9..d13931f 100644
+--- a/api/notify.js
++++ b/api/notify.js
+@@ -95,7 +95,9 @@ export default async function handler(req, res) {
+       subject = `[${t.code}] Seu chamado foi atualizado — ${ST[t.status]}`
+       html = template({ heading: 'Seu chamado foi atualizado', intro: `Olá, ${t.requester.full_name || ''}. A equipe de TI atualizou seu chamado.`, t, link })
+     } else {
+-      const { data: c } = await sb.from('ticket_comments').select('body').eq('ticket_id', t.id).eq('author_id', me.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
++      const { data: c } = await sb.from('ticket_comments').select('body, images').eq('ticket_id', t.id).eq('author_id', me.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
++      const n = c?.images?.length || 0
++      if (c && n) c.body += `\n\n📎 ${n === 1 ? '1 imagem anexada' : n + ' imagens anexadas'}: veja no sistema.`
+       if (isAdmin && t.requester_id !== me.id) {
+         to = [t.requester.email]
+         subject = `[${t.code}] Nova resposta da TI`
+diff --git a/src/lib.js b/src/lib.js
+index 01cddf7..187bccb 100644
+--- a/src/lib.js
++++ b/src/lib.js
+@@ -77,22 +77,33 @@ export function pickImages(files, already = 0) {
+   for (const f of files) {
+     if (!IMG_TYPES.includes(f.type)) bad.push(`${f.name || 'arquivo'}: só PNG, JPG, GIF ou WEBP`)
+     else if (f.size > IMG_MAX_MB * 1048576) bad.push(`${f.name || 'imagem'}: maior que ${IMG_MAX_MB} MB`)
+-    else if (already + ok.length >= IMG_MAX_COUNT) bad.push(`máximo de ${IMG_MAX_COUNT} imagens por chamado`)
++    else if (already + ok.length >= IMG_MAX_COUNT) bad.push(`máximo de ${IMG_MAX_COUNT} imagens por envio`)
+     else ok.push(f)
+   }
+   return { ok, bad: [...new Set(bad)] }
+ }
+ 
+-// Envia as imagens para anexos/<id do chamado>/; devolve quantas falharam
+-export async function uploadImages(ticketId, files) {
++// Envia as imagens para anexos/<id do chamado>/<pasta>; devolve os caminhos enviados e quantas falharam
++// pasta '' = descrição do chamado; 'c/' = comentários
++export async function uploadImages(ticketId, files, folder = '') {
++  const paths = []
+   let failed = 0
++  const stamp = Date.now() + '-' + Math.random().toString(36).slice(2, 8)
+   for (const [i, f] of files.entries()) {
+     const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')
+-    const path = `${ticketId}/${Date.now()}-${i}.${ext}`
++    const path = `${ticketId}/${folder}${stamp}-${i}.${ext}`
+     const { error } = await supabase.storage.from('anexos').upload(path, f, { contentType: f.type, upsert: false })
+     if (error) failed++
++    else paths.push(path)
+   }
+-  return failed
++  return { paths, failed }
++}
++
++// Links temporários (1 hora) para uma lista de caminhos: { caminho: link }
++export async function signImages(paths) {
++  if (!paths.length) return {}
++  const { data } = await supabase.storage.from('anexos').createSignedUrls(paths, 3600)
++  return Object.fromEntries((data || []).filter((u) => u.signedUrl).map((u) => [u.path, u.signedUrl]))
+ }
+ 
+ // Lista as imagens de um chamado com links temporários (1 hora)
+@@ -101,6 +112,6 @@ export async function listImages(ticketId) {
+   if (error || !data?.length) return []
+   const paths = data.filter((o) => o.id && !o.name.startsWith('.')).map((o) => `${ticketId}/${o.name}`)
+   if (!paths.length) return []
+-  const { data: urls } = await supabase.storage.from('anexos').createSignedUrls(paths, 3600)
+-  return (urls || []).filter((u) => u.signedUrl).map((u) => ({ path: u.path, url: u.signedUrl }))
++  const urls = await signImages(paths)
++  return paths.filter((p) => urls[p]).map((p) => ({ path: p, url: urls[p] }))
+ }
+diff --git a/src/pages/ImagePicker.jsx b/src/pages/ImagePicker.jsx
+index bbe7a7c..d288e24 100644
+--- a/src/pages/ImagePicker.jsx
++++ b/src/pages/ImagePicker.jsx
+@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
+ import { IMG_MAX_COUNT, IMG_MAX_MB } from '../lib.js'
+ 
+ // Escolha de imagens: botão, arrastar e soltar, ou colar (Ctrl+V) no campo de descrição
+-export default function ImagePicker({ files, onAdd, onRemove, err, disabled }) {
++export default function ImagePicker({ files, onAdd, onRemove, err, disabled, where = 'no campo de descrição' }) {
+   const input = useRef(null)
+   const [over, setOver] = useState(false)
+   const [previews, setPreviews] = useState([])
+@@ -24,7 +24,7 @@ export default function ImagePicker({ files, onAdd, onRemove, err, disabled }) {
+         <span>Imagens <span className="hint">(opcional · até {IMG_MAX_COUNT}, {IMG_MAX_MB} MB cada)</span></span>
+         <button type="button" className="btn ghost" disabled={disabled || files.length >= IMG_MAX_COUNT} onClick={() => input.current?.click()}>Adicionar imagens</button>
+       </div>
+-      <p className="hint" style={{ margin: 0 }}>Arraste imagens para cá ou cole um print (Ctrl+V) no campo de descrição.</p>
++      <p className="hint" style={{ margin: 0 }}>Arraste imagens para cá ou cole um print (Ctrl+V) {where}.</p>
+       <input ref={input} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+         onChange={(e) => { onAdd(e.target.files); e.target.value = '' }} />
+       {err && <div className="hint" style={{ color: 'var(--red)' }}>{err}</div>}
+diff --git a/src/pages/NewTicket.jsx b/src/pages/NewTicket.jsx
+index 9163b85..29b3aeb 100644
+--- a/src/pages/NewTicket.jsx
++++ b/src/pages/NewTicket.jsx
+@@ -31,7 +31,7 @@ export default function NewTicket({ profile, departments, onCreated }) {
+       .insert({ ...f, title: f.title.trim(), description: f.description.trim(), location: f.location.trim() || null, requester_id: profile.id })
+       .select('id, code').single()
+     if (error) { setBusy(false); setErr('Não foi possível abrir o chamado: ' + error.message); return }
+-    const failed = files.length ? await uploadImages(data.id, files) : 0
++    const { failed } = files.length ? await uploadImages(data.id, files) : { failed: 0 }
+     setBusy(false)
+     if (failed) setErr(`O chamado ${data.code} foi aberto, mas ${failed === 1 ? '1 imagem não foi enviada' : failed + ' imagens não foram enviadas'}. Abra o chamado em “Meus chamados” para conferir.`)
+     markSeen(data.id)
+diff --git a/src/pages/TicketDrawer.jsx b/src/pages/TicketDrawer.jsx
+index 9a4ac27..c771c7c 100644
+--- a/src/pages/TicketDrawer.jsx
++++ b/src/pages/TicketDrawer.jsx
+@@ -1,5 +1,6 @@
+ import { useCallback, useEffect, useRef, useState } from 'react'
+-import { supabase, TICKET_SELECT, PRI, ST, fmt, dur, who, ms, notify, markSeen, listImages } from '../lib.js'
++import { supabase, TICKET_SELECT, PRI, ST, fmt, dur, who, ms, notify, markSeen, listImages, pickImages, uploadImages, signImages } from '../lib.js'
++import ImagePicker from './ImagePicker.jsx'
+ 
+ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, toast }) {
+   const [t, setT] = useState(null)
+@@ -8,6 +9,9 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
+   const [events, setEvents] = useState([])
+   const [admins, setAdmins] = useState([])
+   const [images, setImages] = useState([])
++  const [commentUrls, setCommentUrls] = useState({})
++  const [files, setFiles] = useState([])
++  const [imgErr, setImgErr] = useState('')
+   const [text, setText] = useState('')
+   const [busy, setBusy] = useState(false)
+   const closeRef = useRef(null)
+@@ -20,6 +24,7 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
+     ])
+     if (!a.data) { setMissing(true); return }
+     setT(a.data); setComments(b.data || []); setEvents(c.data || [])
++    signImages((b.data || []).flatMap((x) => x.images || [])).then(setCommentUrls)
+     markSeen(id)
+   }, [id])
+ 
+@@ -49,14 +54,28 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
+     return true
+   }
+ 
++  const addFiles = (list) => {
++    const { ok, bad } = pickImages(Array.from(list || []), files.length)
++    setImgErr(bad.join(' · '))
++    if (ok.length) setFiles((cur) => [...cur, ...ok])
++  }
++  const onPaste = (e) => {
++    const imgs = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'))
++    if (imgs.length) { e.preventDefault(); addFiles(imgs) }
++  }
++
+   const send = async (e) => {
+     e.preventDefault()
+-    const body = text.trim()
+-    if (!body) return
++    if (!text.trim() && !files.length) return
+     setBusy(true)
+-    const { error } = await supabase.from('ticket_comments').insert({ ticket_id: id, author_id: profile.id, body })
++    // envia as imagens primeiro: o comentário só aparece para os outros quando elas já estão prontas
++    const { paths, failed } = files.length ? await uploadImages(id, files, 'c/') : { paths: [], failed: 0 }
++    if (failed && !paths.length && !text.trim()) { toast('Não foi possível enviar as imagens. Tente de novo.'); setBusy(false); return }
++    const body = text.trim() || (paths.length === 1 ? 'Imagem anexada.' : 'Imagens anexadas.')
++    const { error } = await supabase.from('ticket_comments').insert({ ticket_id: id, author_id: profile.id, body, images: paths })
+     if (error) { toast('Não foi possível enviar: ' + error.message); setBusy(false); return }
+-    setText('')
++    if (failed) toast(failed === 1 ? 'Comentário enviado, mas 1 imagem não foi anexada.' : `Comentário enviado, mas ${failed} imagens não foram anexadas.`)
++    setText(''); setFiles([]); setImgErr('')
+     if (admin && t.requester_id !== profile.id && t.status === 'aberto') {
+       await supabase.from('tickets').update({ status: 'andamento', ...(t.assignee_id ? {} : { assignee_id: profile.id }) }).eq('id', id)
+     }
+@@ -75,7 +94,7 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
+ 
+   const timeline = [
+     ...events.map((e) => ({ k: 'e' + e.id, at: e.created_at, by: e.actor, text: eventText(e) })),
+-    ...comments.map((c) => ({ k: 'c' + c.id, at: c.created_at, by: c.author, body: c.body, it: t && c.author_id !== t.requester_id }))
++    ...comments.map((c) => ({ k: 'c' + c.id, at: c.created_at, by: c.author, body: c.body, images: c.images || [], it: t && c.author_id !== t.requester_id }))
+   ].sort((a, b) => ms(a.at) - ms(b.at))
+ 
+   return (
+@@ -142,6 +161,15 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
+                   <div key={x.k} className={'ev c' + (x.it ? ' fromit' : '')}>
+                     <div className="w">{fmt(x.at)} · <b>{who(x.by)}</b>{x.it ? ' (TI)' : ''} comentou</div>
+                     <div className="txt">{x.body}</div>
++                    {!!x.images.length && (
++                      <div className="thumbs" style={{ marginTop: 6 }}>
++                        {x.images.map((p, i) => commentUrls[p] ? (
++                          <a key={p} className="thumb" href={commentUrls[p]} target="_blank" rel="noreferrer" title="Abrir imagem em tamanho real">
++                            <img src={commentUrls[p]} alt={'Imagem ' + (i + 1) + ' do comentário'} loading="lazy" />
++                          </a>
++                        ) : <div key={p} className="thumb" />)}
++                      </div>
++                    )}
+                   </div>
+                 ) : (
+                   <div key={x.k} className="ev"><div className="w">{fmt(x.at)} · <b>{who(x.by)}</b> {x.text}</div></div>
+@@ -153,10 +181,11 @@ export default function TicketDrawer({ id, profile, admin, onClose, onChanged, t
+             ) : (
+             <form onSubmit={send} style={{ display: 'grid', gap: 10 }}>
+               <label>Adicionar comentário
+-                <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} style={{ minHeight: 90 }}
++                <textarea value={text} onChange={(e) => setText(e.target.value)} onPaste={onPaste} maxLength={4000} style={{ minHeight: 90 }}
+                   placeholder={admin && t.requester_id !== profile.id ? 'Resposta para o solicitante (ele recebe por email)…' : 'Mais informações para a TI…'} />
+               </label>
+-              <div className="btns"><button className="btn" disabled={busy || !text.trim()}>{busy ? 'Enviando…' : 'Enviar comentário'}</button></div>
++              <ImagePicker files={files} onAdd={addFiles} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} err={imgErr} disabled={busy} where="no campo de comentário" />
++              <div className="btns"><button className="btn" disabled={busy || (!text.trim() && !files.length)}>{busy ? (files.length ? 'Enviando imagens…' : 'Enviando…') : 'Enviar comentário'}</button></div>
+             </form>
+             )}
+           </div>
+diff --git a/supabase/005_imagens_comentarios.sql b/supabase/005_imagens_comentarios.sql
+new file mode 100644
+index 0000000..c86755c
+--- /dev/null
++++ b/supabase/005_imagens_comentarios.sql
+@@ -0,0 +1,21 @@
++-- =====================================================================
++-- Migração 005: imagens nos comentários
++-- Precisa da 004_imagens.sql. Pode rodar mais de uma vez sem problema.
++-- =====================================================================
++
++-- Caminhos das imagens do comentário no bucket "anexos" (<chamado>/c/<arquivo>)
++alter table public.ticket_comments add column if not exists images text[] not null default '{}';
++
++-- Só aceita imagens da pasta do próprio chamado, no máximo 6 por comentário
++create or replace function public.comment_images_ok(p_images text[], p_ticket bigint)
++returns boolean language sql immutable as $$
++  select cardinality(p_images) <= 6
++     and coalesce(bool_and(p ~ ('^' || p_ticket::text || '/c/[A-Za-z0-9._-]+$')), true)
++  from unnest(p_images) as p
++$$;
++
++alter table public.ticket_comments drop constraint if exists ticket_comments_images_check;
++alter table public.ticket_comments add constraint ticket_comments_images_check
++  check (public.comment_images_ok(images, ticket_id));
++
++grant execute on function public.comment_images_ok(text[], bigint) to authenticated;
+diff --git a/supabase/schema.sql b/supabase/schema.sql
+index 074a3a0..6c232c8 100644
+--- a/supabase/schema.sql
++++ b/supabase/schema.sql
+@@ -291,6 +291,23 @@ drop policy if exists anexos_delete on storage.objects;
+ create policy anexos_delete on storage.objects for delete to authenticated
+   using (bucket_id = 'anexos' and public.is_admin());
+ 
++-- Imagens nos comentários: caminhos das imagens do comentário no bucket "anexos" (<chamado>/c/<arquivo>)
++alter table public.ticket_comments add column if not exists images text[] not null default '{}';
++
++-- Só aceita imagens da pasta do próprio chamado, no máximo 6 por comentário
++create or replace function public.comment_images_ok(p_images text[], p_ticket bigint)
++returns boolean language sql immutable as $$
++  select cardinality(p_images) <= 6
++     and coalesce(bool_and(p ~ ('^' || p_ticket::text || '/c/[A-Za-z0-9._-]+$')), true)
++  from unnest(p_images) as p
++$$;
++
++alter table public.ticket_comments drop constraint if exists ticket_comments_images_check;
++alter table public.ticket_comments add constraint ticket_comments_images_check
++  check (public.comment_images_ok(images, ticket_id));
++
++grant execute on function public.comment_images_ok(text[], bigint) to authenticated;
++
+ -- ---------- Tempo real ----------
+ do $$
+ begin
+-- 
+2.43.0
+
