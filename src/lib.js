@@ -17,6 +17,11 @@ export const CATS = [
 export const PRI = { baixa: { l: 'Baixa', r: 1 }, media: { l: 'Média', r: 2 }, alta: { l: 'Alta', r: 3 }, urgente: { l: 'Urgente', r: 4 } }
 export const ST = { aberto: 'Aberto', andamento: 'Em andamento', aguardando: 'Aguardando solicitante', resolvido: 'Resolvido' }
 export const DAY = 864e5
+export const ROLES = { user: 'Colaborador', gestor: 'Gestor', admin: 'Administrador de TI' }
+
+// Gestor sem departamentos marcados acompanha todos
+export const managerScope = (p) => (p?.manager_departments || [])
+export const inManagerScope = (p, t) => { const d = managerScope(p); return !d.length || d.includes(t.department) }
 
 export const TICKET_SELECT =
   '*, requester:profiles!tickets_requester_id_fkey(id,full_name,email), assignee:profiles!tickets_assignee_id_fkey(id,full_name,email)'
