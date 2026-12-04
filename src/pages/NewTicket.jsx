@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase, CATS, PRI, notify, markSeen, pickImages, uploadImages } from '../lib.js'
+import { supabase, CATS, PRI, UNITS, notify, markSeen, pickImages, uploadImages } from '../lib.js'
 import ImagePicker from './ImagePicker.jsx'
 
 export default function NewTicket({ profile, departments, onCreated }) {
@@ -54,7 +54,12 @@ export default function NewTicket({ profile, departments, onCreated }) {
             {depts.map((d) => <option key={d}>{d}</option>)}
           </select>
         </label>
-        <label>Unidade / local<input value={f.location} onChange={set('location')} maxLength={100} placeholder="Ex.: Loja Centro, escritório" /></label>
+        <label>Unidade / local
+          <select value={f.location} onChange={set('location')} required>
+    <option value="">Selecione…</option>
+    {UNITS.map((u) => <option key={u}>{u}</option>)}
+  </select>
+        </label>
       </div>
       <div className="row2">
         <label>Categoria
