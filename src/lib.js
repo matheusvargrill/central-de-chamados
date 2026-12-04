@@ -14,6 +14,9 @@ export const CATS = [
   'Email / Microsoft 365', 'Sistema ERP (Agrosys)', 'Acessos e senhas',
   'Telefonia / celular', 'Software / instalação', 'Outro'
 ]
+export const UNITS = [
+  'Varanda JK', 'Varanda Faria Lima', 'Varanda Jardins', 'Intermezzo Loja', 'Intermezzo Industria'
+]
 export const PRI = { baixa: { l: 'Baixa', r: 1 }, media: { l: 'Média', r: 2 }, alta: { l: 'Alta', r: 3 }, urgente: { l: 'Urgente', r: 4 } }
 export const ST = { aberto: 'Aberto', andamento: 'Em andamento', aguardando: 'Aguardando solicitante', resolvido: 'Resolvido' }
 export const DAY = 864e5
